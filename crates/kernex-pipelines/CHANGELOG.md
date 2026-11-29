@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.3](https://github.com/kernex-dev/kernex/compare/v0.14.2...v0.14.3) - 2026-11-29
+
+### Other
+
+- describe pipelines, memory and providers as the code ships them ([#156](https://github.com/kernex-dev/kernex/pull/156))
+
 ## [0.12.0](https://github.com/kernex-dev/kernex/compare/v0.11.0...v0.12.0) - 2026-11-25
 
 ### Other
