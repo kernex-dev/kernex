@@ -48,7 +48,7 @@ a custom feature combination — for example `opentelemetry` enabled or
 
 ```toml
 [dependencies]
-kernex-runtime = { version = "0.4", default-features = false, features = ["opentelemetry"] }
+kernex-runtime = { version = "0.14", default-features = false, features = ["opentelemetry"] }
 ```
 
 ## Sub-crates
