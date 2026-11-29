@@ -21,7 +21,7 @@ Ships 12 production providers behind the unified `Provider` trait from `kernex-c
 
 AWS Bedrock is also available behind the `bedrock` Cargo feature.
 
-The crate also exposes the shared 7-tool builtin executor (Bash, Read, Write, Edit, Grep, Glob, WebFetch) used by every provider's tool-call loop, with sandbox enforcement via [`kernex-sandbox`](https://crates.io/crates/kernex-sandbox):
+The crate also exposes the shared 7-tool builtin executor (Bash, Read, Write, Edit, Grep, Glob, WebFetch) used by the tool-call loop of the Anthropic, OpenAI, Gemini, Ollama and OpenRouter providers and the five built on the OpenAI module, with sandbox enforcement via [`kernex-sandbox`](https://crates.io/crates/kernex-sandbox):
 
 - Bash, toolbox tools and MCP servers run inside the OS sandbox. An MCP server starts only when its command is listed in the skill's `permissions.commands`, and gets the network only when the skill grants it (`permissions.network`, or `network = true` on its `[mcp.<name>]` frontmatter entry) or the host profile already allows it.
 - Read, Write, Edit, Grep and Glob reach the workspace and the profile's `allowed_paths`, plus `read_paths` and the runtime's `skills/` and `projects/` for reads, and nothing else.

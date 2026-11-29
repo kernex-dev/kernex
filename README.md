@@ -371,7 +371,7 @@ impl Provider for MyProvider {
 | `memory_agent` | Stores facts and lessons in an in-memory store, then exits with a `CHECK constraint failed` error at its outcome step (it passes a score of 5; the table accepts -1, 0 and 1) | None | `cargo run --example memory_agent` |
 | `skill_loader` | Load skills and match triggers | None | `cargo run --example skill_loader` |
 | `pipeline_loader` | Multi-agent topology demo | None | `cargo run --example pipeline_loader` |
-| `full_stack` | Memory, skills and two sequential `Runtime::complete` calls against a mock provider. It has no corrective loop and loads no topology, and it exits with the same `CHECK constraint failed` error at its outcome step | None | `cargo run --example full_stack` |
+| `full_stack` | Meant to show memory, skill matching and two sequential `Runtime::complete` calls against a mock provider (no corrective loop, no topology). It exits at step 2 with the same `CHECK constraint failed` error when it stores an outcome with score 5, before the skill matching and provider calls run | None | `cargo run --example full_stack` |
 
 All examples are in [`crates/kernex-runtime/examples/`](crates/kernex-runtime/examples/).
 
@@ -434,7 +434,7 @@ cp -r examples/skills/_template ~/.kernex/skills/my-skill
 
 ### "Unknown provider type: xyz"
 
-The provider name must match exactly. Valid values: `openai`, `anthropic`, `ollama`, `gemini`, `openrouter`, `claude-code`, `opencode`, `groq`, `mistral`, `deepseek`, `fireworks`, `xai`, plus `bedrock` when the `bedrock` feature is enabled.
+The provider name is matched case-insensitively. Valid values: `openai`, `anthropic`, `ollama`, `gemini`, `openrouter`, `claude-code`, `opencode`, `groq`, `mistral`, `deepseek`, `fireworks`, `xai`, plus `bedrock` when the `bedrock` feature is enabled.
 
 ### "config error: failed to create data dir"
 
