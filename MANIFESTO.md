@@ -27,7 +27,7 @@ This is not a performance argument alone. It is a correctness argument. Rust for
 
 Most frameworks operate at the code level: they restrict which functions the agent can call. Kernex goes to the OS.
 
-Seatbelt on macOS and Landlock on Linux wrap every agent subprocess at the kernel level. The AI cannot read files outside the workspace, write to system paths, or open unexpected network connections. Even if a model is deceived into attempting a harmful action, the OS refuses.
+Seatbelt on macOS and Landlock on Linux wrap every agent subprocess at the kernel level. A sandboxed subprocess cannot write outside the workspace, temp and toolchain cache directories, cannot read credential stores or the runtime's own database and config, and has no network unless a tool declares it (the agent CLI providers always get the network). Reads of other paths stay allowed. Even if a model is deceived into attempting one of the denied actions, the OS refuses.
 
 Code-level restrictions are defense in depth. OS-level restrictions are the wall.
 
@@ -35,7 +35,7 @@ Code-level restrictions are defense in depth. OS-level restrictions are the wall
 
 Most SDKs are built by model providers. They work best with that provider's models, and porting to another is friction. Kernex treats providers as interchangeable.
 
-Eleven providers ship today: Claude Code CLI, Anthropic, OpenAI, Ollama, Gemini, OpenRouter, Groq, Mistral, DeepSeek, Fireworks, and xAI. AWS Bedrock is available behind an optional feature flag. The OpenAI provider accepts a custom `base_url`, making it compatible with LiteLLM, Cerebras, Hugging Face, and any OpenAI-compatible endpoint. Swap providers by changing one string. Your agent code does not change.
+Twelve providers ship today: Claude Code CLI, OpenCode CLI, Anthropic, OpenAI, Ollama, Gemini, OpenRouter, Groq, Mistral, DeepSeek, Fireworks, and xAI. AWS Bedrock is available behind an optional feature flag. The OpenAI provider accepts a custom `base_url`, making it compatible with LiteLLM, Cerebras, Hugging Face, and any OpenAI-compatible endpoint. Swap providers by changing one string. Your agent code does not change.
 
 ### Composable Crates, Not a Monolith
 
@@ -55,30 +55,30 @@ The REWARD and LESSON system lets agents record what worked, what failed, and wh
 
 Multi-agent workflows defined in code are hard to version, review, and hand off. Kernex pipelines are TOML files: diff-able, readable, editable by anyone who can open a text file.
 
-Phases, agents, corrective loops, pre-validation, and parallel execution: all declared in a topology file. Tag consecutive phases with the same `parallel_group` name and they run concurrently. No Python class hierarchies, no decorator chains, no proprietary DSL. A `TOPOLOGY.toml` describes the pipeline the same way a `Cargo.toml` describes a project.
+Phases, agents, corrective loops, pre-validation, and parallel groups: all declared in a topology file. `kernex-pipelines` loads and validates the file and groups consecutive phases that share a `parallel_group` name. It does not run the phases: an embedder or the [`kx`](https://github.com/kernex-dev/kernex-agent) CLI does. No Python class hierarchies, no decorator chains, no proprietary DSL. A `TOPOLOGY.toml` describes the pipeline the same way a `Cargo.toml` describes a project.
 
 ### Skills.sh Compatibility
 
 Kernex does not invent a new skill format. It adopts Skills.sh, the open standard the community has converged on.
 
-Skills are `SKILL.md` files. TOML or YAML frontmatter declares the skill's name, triggers, and permissions. The body is markdown injected into the system prompt. No scripts, no binaries, no executables. Text only.
+Skills are `SKILL.md` files. TOML or YAML frontmatter declares the skill's name, trigger keywords, and permissions. The runtime adds one line per loaded skill to the system prompt (name, description and the path of the file), and the agent reads the markdown body from that file. A skill can also declare MCP servers and toolbox tools, which are commands that run inside the sandbox and are offered when a message matches the skill's trigger.
 
 Every Kernex agent can use community-published skills. Every skill written for Kernex works in any Skills.sh compatible tool.
 
 ---
 
-## Kernex vs the Alternatives
+## What Kernex Provides
 
-| | Kernex | LangChain | CrewAI | AutoGen | OpenAI SDK |
-|--|--------|-----------|--------|---------|------------|
-| Language | Rust | Python | Python | Python | Python/JS |
-| OS sandbox | Yes | No | No | No | No |
-| Provider-agnostic | Yes | Partial | Partial | Partial | No |
-| Reward learning | Yes | No | No | No | No |
-| Composable crates | Yes | No | No | No | No |
-| TOML pipelines | Yes | No | No | No | No |
-| Skills.sh compatible | Yes | No | No | No | No |
-| Single binary deploy | Yes | No | No | No | No |
+| | Kernex |
+|--|--------|
+| Language | Rust |
+| OS sandbox | Yes |
+| Provider-agnostic | Yes |
+| Reward learning | Yes |
+| Composable crates | Yes |
+| TOML pipeline definitions | Yes |
+| Skills.sh compatible | Yes |
+| Single binary deploy | Yes |
 
 ---
 
@@ -90,9 +90,9 @@ You want to build an agent product or internal tool, not orchestrate Python pack
 
 ```toml
 [dependencies]
-kernex-runtime = "0.6.1"
-kernex-core = "0.6.1"
-kernex-providers = "0.6.1"
+kernex-runtime = "0.14"
+kernex-core = "0.14"
+kernex-providers = "0.14"
 ```
 
 ### Platform and Security Teams
@@ -115,7 +115,7 @@ Kernex is not a finished product. It is a foundation.
 
 It does not ship a chatbot, a web interface, or a hosted service. It provides the runtime primitives so you can build those things correctly.
 
-It does not force an architecture on you. Use the full `RuntimeBuilder` or compose individual crates. Use eleven built-in providers or implement your own. Use TOML pipelines or build dynamic ones in code.
+It does not force an architecture on you. Use the full `RuntimeBuilder` or compose individual crates. Use twelve built-in providers or implement your own. Use TOML pipelines or build dynamic ones in code.
 
 The best Kernex application is one where the framework disappears and only your agent remains.
 

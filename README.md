@@ -48,20 +48,20 @@ For running examples:
 - **Dynamic instantiation** — instantiate any provider from a config map at runtime via `ProviderFactory`
 - **Streaming API** — `Runtime::complete_stream()` surfaces provider streaming through the public API via `tokio::sync::mpsc::Receiver<StreamEvent>`
 - **Agentic run loop** — `Runtime::run()` with configurable turn limits; providers handle tool dispatch internally
-- **Hook system** — intercept every tool call with `HookRunner`: allow, block, audit, or rate-limit before execution
+- **Hook system** — intercept the tool calls that the HTTP providers run through the built-in tool executor with `HookRunner`: allow, block, audit, or rate-limit before execution. Tool calls made inside the `claude-code` and `opencode` CLIs do not reach the hooks
 - **Guardrails** — `GuardrailRunner` trait for semantic input/output filtering: Allow, Block, or Sanitize at the pipeline layer
 - **Typed tool schemas** — Auto-generated JSON Schema for tool parameters via `schemars`
 - **MCP client** — stdio-based Model Context Protocol for external tool integration; servers start inside the sandbox, only when the skill lists their command in `permissions.commands`, and without network unless the skill declares it
-- **Persistent memory** — SQLite-backed conversations, facts, reward-based learning, scheduled tasks
-- **Pipeline checkpointing** — crash-safe phase state stored to SQLite; resume pipelines after failure via `PhaseCheckpoint`
-- **Parallel pipeline phases** — declare `parallel_group` on consecutive topology phases to run them concurrently
+- **Persistent memory** — SQLite-backed conversations, facts, and lessons and outcomes for reward-based learning. The scheduled-task and audit-log tables are storage APIs only: the workspace has no scheduler and no audit writer, so the embedder calls them
+- **Pipeline checkpointing** — a SQLite table and `Store` methods for per-phase state (`PhaseCheckpoint`). The code that runs the phases writes the rows and reads them back to resume after a failure
+- **Parallel pipeline phases** — declare `parallel_group` on consecutive topology phases; `LoadedTopology::phase_groups()` returns them as one group for the executor to run concurrently
 - **Skills.sh compatible** — load skills from `SKILL.md` files with TOML/YAML frontmatter; 12 agent persona skills in `examples/skills/builtin/`
-- **Multi-agent pipelines** — TOML-defined topologies with corrective loops and file-mediated handoffs
+- **Multi-agent pipeline definitions** — `kernex-pipelines` loads and validates TOML topologies (phases, agents, model tiers, retry settings for corrective loops, validation rules). It does not run them: an embedder or the [`kx`](https://github.com/kernex-dev/kernex-agent) CLI executes the phases
 - **Declarative agent definitions** — `RuntimeBuilder::from_file(path)` loads TOML agent config without Rust code; YAML (`.yaml` / `.yml`) needs `kernex-core` with the `yaml` feature
 - **Trait-based composition** — implement `Provider` or `Store` to plug in your own backends
 - **Secure by default** — subprocesses start from a cleared environment, `web_fetch` is off until the host allows hosts, `allowed_tools` offers only the tools it names, recalled memory is marked as data, and provider configs redact API keys in `Debug` output; prompt caching support for Anthropic
-- **OpenTelemetry** — optional `opentelemetry` feature exports traces to Jaeger, Honeycomb, Grafana, and any OTel backend
-- **Configurable HTTP timeouts** — per-provider `timeout_secs` in `ProviderConfig` (default: 120 s)
+- **OpenTelemetry** — the runtime emits `tracing` spans (`kernex.complete`, `kernex.stream`, `kernex.run`). The optional `opentelemetry` feature adds the `opentelemetry` and `tracing-opentelemetry` dependencies and `telemetry::shutdown()`; the embedder installs the exporter and the tracing layer
+- **Configurable HTTP timeouts** — `timeout_secs` in `ProviderConfig` (default: 120 s) sets the request timeout of the HTTP providers built by `ProviderFactory`. It does not apply to Bedrock (fixed 120 s) or to the `claude-code` and `opencode` providers (fixed 3600 s per CLI run when built by the factory)
 
 ## Architecture
 
@@ -194,6 +194,8 @@ use kernex_core::run::{RunConfig, RunOutcome};
 
 let config = RunConfig { max_turns: 20, token_budget: Some(200_000), ..Default::default() };
 
+// `provider` is a concrete provider here. With the `Box<dyn Provider>` that
+// `ProviderFactory::create` returns, pass `provider.as_ref()` instead of `&provider`.
 match runtime.run(&provider, &request, &config).await? {
     RunOutcome::EndTurn(response) => println!("{}", response.text),
     RunOutcome::MaxTurns => eprintln!("turn limit reached"),
@@ -203,7 +205,7 @@ match runtime.run(&provider, &request, &config).await? {
 
 ## Hooks
 
-Implement `HookRunner` to intercept every tool call across all providers:
+Implement `HookRunner` to intercept the tool calls that the HTTP providers run through the built-in tool executor. The `claude-code` and `opencode` providers run tools inside their CLI, where the hooks do not see them:
 
 ```rust
 use kernex_core::hooks::{HookRunner, HookOutcome};
@@ -246,11 +248,11 @@ Kernex ships with 12 built-in AI providers, plus AWS Bedrock behind an optional 
 | Ollama | `ollama` | No (local) |
 | OpenRouter | `openrouter` | Yes |
 | Gemini | `gemini` | Yes |
-| Groq | `groq` | Yes |
-| Mistral | `mistral` | Yes |
-| DeepSeek | `deepseek` | Yes |
-| Fireworks | `fireworks` | Yes |
-| xAI | `xai` | Yes |
+| Groq | `openai` (factory name `groq`) | Yes |
+| Mistral | `openai` (factory name `mistral`) | Yes |
+| DeepSeek | `openai` (factory name `deepseek`) | Yes |
+| Fireworks | `openai` (factory name `fireworks`) | Yes |
+| xAI | `openai` (factory name `xai`) | Yes |
 | AWS Bedrock | `bedrock` | Yes (SigV4 / AWS creds) |
 
 ### Sandboxed coding agents without vendor lock-in
@@ -344,7 +346,7 @@ impl Provider for MyProvider {
 
 ```
 ~/.kernex/                  # Default data directory
-├── config.toml             # Runtime configuration
+├── config.toml             # Optional; read only when its path is passed to RuntimeBuilder::from_file
 ├── memory.db               # SQLite persistent memory
 ├── cli/                    # State for the claude-code and opencode CLIs
 ├── mcp/                    # Working directory for MCP servers
@@ -366,10 +368,10 @@ impl Provider for MyProvider {
 |---------|-------------|---------------|-----|
 | `hello_world` | One request to a local LLM, no memory or skills | Ollama running | `cargo run --example hello_world` |
 | `simple_chat` | Interactive chat with local LLM | Ollama running | `cargo run --example simple_chat` |
-| `memory_agent` | Persistent facts and lessons | None | `cargo run --example memory_agent` |
+| `memory_agent` | Stores facts and lessons in an in-memory store, then exits with a `CHECK constraint failed` error at its outcome step (it passes a score of 5; the table accepts -1, 0 and 1) | None | `cargo run --example memory_agent` |
 | `skill_loader` | Load skills and match triggers | None | `cargo run --example skill_loader` |
 | `pipeline_loader` | Multi-agent topology demo | None | `cargo run --example pipeline_loader` |
-| `full_stack` | Full-stack: memory + skills + 2-phase pipeline + corrective loop | None | `cargo run --example full_stack` |
+| `full_stack` | Memory, skills and two sequential `Runtime::complete` calls against a mock provider. It has no corrective loop and loads no topology, and it exits with the same `CHECK constraint failed` error at its outcome step | None | `cargo run --example full_stack` |
 
 All examples are in [`crates/kernex-runtime/examples/`](crates/kernex-runtime/examples/).
 
@@ -416,7 +418,7 @@ cp -r examples/skills/builtin/* ~/.kernex/skills/
 | `agents-orchestrator` | Multi-agent workflow design |
 | `project-manager` | Planning, scope, delivery |
 
-Skills activate automatically when a message matches their `triggers` frontmatter. No configuration needed beyond placing the file.
+Skills activate automatically when a message matches their `trigger` frontmatter. No configuration needed beyond placing the file.
 
 ### Creating custom skills
 
@@ -430,7 +432,7 @@ cp -r examples/skills/_template ~/.kernex/skills/my-skill
 
 ## Common Errors
 
-### "unknown provider type: xyz"
+### "Unknown provider type: xyz"
 
 The provider name must match exactly. Valid values: `openai`, `anthropic`, `ollama`, `gemini`, `openrouter`, `claude-code`, `opencode`, `groq`, `mistral`, `deepseek`, `fireworks`, `xai`, plus `bedrock` when the `bedrock` feature is enabled.
 
@@ -442,9 +444,9 @@ Ensure `~/.kernex/` is writable:
 mkdir -p ~/.kernex && chmod 755 ~/.kernex
 ```
 
-### "provider error: timeout"
+### "<provider> request failed: ..."
 
-The provider took longer than the configured timeout (default 120 s). Check your internet connection or set `timeout_secs` in `ProviderConfig` to a higher value.
+An HTTP request failed on every attempt. One cause is a response slower than the configured timeout (default 120 s). Check your internet connection or set `timeout_secs` in `ProviderConfig` to a higher value.
 
 ### "Ollama not available"
 

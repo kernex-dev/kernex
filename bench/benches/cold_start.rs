@@ -5,7 +5,7 @@
 /// 1. `cold_start::RuntimeBuilder::build` measures the wall-clock time from
 ///    calling `RuntimeBuilder::new()` through the awaited `build()` completion,
 ///    which includes data-dir creation and SQLite store initialization.
-///    The blog post cites 12ms on Apple M-series.
+///    Results depend on hardware and storage.
 ///
 /// 2. `cold_start::memory_search_cold_start` measures the library-level
 ///    cold-start search path: opening a pre-populated SQLite store via

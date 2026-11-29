@@ -2,37 +2,41 @@
 
 Criterion benchmarks for the Kernex runtime.
 
-These benchmarks back the numbers cited in
-[Why We Built Kernex in Rust](https://kernex.dev/blog/why-rust-for-ai-agents/).
-
 ## Benchmarks
 
 ### `cold_start`
 
-Measures `RuntimeBuilder::build()` wall-clock time: from calling
-`RuntimeBuilder::new()` through the awaited `build()` completion.
+This benchmark holds two measurements.
+
+`cold_start/RuntimeBuilder::build` measures `RuntimeBuilder::build()`
+wall-clock time: from calling `RuntimeBuilder::new()` through the awaited
+`build()` completion, on a new temporary data directory each iteration.
 
 This includes:
 
 - Data directory creation (`tokio::fs::create_dir_all`)
 - SQLite store initialization (`Store::new`, schema migration)
 
-The blog post cites **12ms** on Apple M-series hardware (NVMe, macOS 14).
-The comparison baseline (~2200ms) comes from running equivalent Node.js and
-Python agent frameworks through the same initialization path.
+`cold_start/memory_search_cold_start` opens a SQLite store that already holds
+200 seeded exchanges (`Store::new`) and runs one FTS5 search on it.
 
 ### `memory`
 
-Measures peak RSS delta when 1, 5, and 10 `Runtime` instances are alive
-concurrently. Instances are built in parallel using `futures::future::join_all`.
+Builds 1, 5, and 10 `Runtime` instances in parallel with
+`futures::future::join_all` and prints the difference in process RSS between
+just before the builds and just after them, while the instances are alive.
 
-The blog post cites **24MB total** for 10 concurrent agents. RSS is read from
-`/proc/self/status` (Linux) or `getrusage(RUSAGE_SELF)` (macOS).
+The two platforms read different values. On Linux, RSS is the current
+resident set (`VmRSS` in `/proc/self/status`). On macOS it is the peak
+resident set of the process so far (`ru_maxrss` from
+`getrusage(RUSAGE_SELF)`), which never goes down, so the printed delta is
+zero for any iteration that does not set a new peak. On other platforms the
+benchmark reports zero.
 
-**Note:** RSS includes shared library pages mapped once per process. The
-delta-from-baseline approach accounts for this, but absolute numbers vary
-across OS and toolchain versions. Use relative ratios for cross-runtime
-comparisons.
+**Note:** RSS includes shared library pages mapped once per process, and
+absolute numbers vary across OS and toolchain versions. The time Criterion
+reports for this benchmark is the time to create, build and drop the
+instances, not a memory figure.
 
 ## Running
 
@@ -52,12 +56,6 @@ HTML reports are written to `../target/criterion/`.
 
 ## Environment
 
-Reference results were collected on:
-
-- Hardware: Apple M-series (arm64), NVMe SSD
-- OS: macOS 14 (Sonoma)
-- Rust: stable, release profile
-- SQLite: bundled (sqlx default)
-
-Results will be higher on spinning disks or network-mounted storage because
-`build()` performs file I/O.
+This file gives no reference figures: results depend on hardware, storage,
+OS and toolchain. Times will be higher on spinning disks or network-mounted
+storage because `build()` performs file I/O.

@@ -4,18 +4,18 @@ LLM provider implementations and the shared agentic tool-execution loop for the 
 
 Ships 12 production providers behind the unified `Provider` trait from `kernex-core`:
 
-| Provider | Auth | Streaming | Tools |
+| Provider | Auth | Streaming (`StreamingProvider`) | Tools |
 |----------|------|-----------|-------|
 | Anthropic | API key | yes | yes |
-| OpenAI | API key | yes | yes |
-| Gemini (Google) | API key | yes | yes |
-| Ollama | local | yes | yes |
-| OpenRouter | API key | yes | yes |
-| Groq | API key | yes | yes |
-| Mistral | API key | yes | yes |
-| DeepSeek | API key | yes | yes |
-| Fireworks | API key | yes | yes |
-| xAI | API key | yes | yes |
+| OpenAI | API key | no | yes |
+| Gemini (Google) | API key | no | yes |
+| Ollama | local | no | yes |
+| OpenRouter | API key | no | yes |
+| Groq | API key | no | yes |
+| Mistral | API key | no | yes |
+| DeepSeek | API key | no | yes |
+| Fireworks | API key | no | yes |
+| xAI | API key | no | yes |
 | Claude Code (CLI) | OAuth token or `ANTHROPIC_API_KEY` | no (subprocess) | yes |
 | OpenCode (CLI) | API key of the model's provider | no (subprocess) | yes |
 
