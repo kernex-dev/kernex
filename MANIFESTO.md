@@ -27,7 +27,7 @@ This is not a performance argument alone. It is a correctness argument. Rust for
 
 Most frameworks operate at the code level: they restrict which functions the agent can call. Kernex goes to the OS.
 
-Seatbelt on macOS and Landlock on Linux wrap every agent subprocess at the kernel level. A sandboxed subprocess cannot write outside the workspace, temp and toolchain cache directories, cannot read credential stores or the runtime's own database and config, and has no network unless the profile or a skill grants it (the agent CLI providers always get the network; on Linux only TCP is blocked, and only on kernel 6.7 or newer). Reads of other paths stay allowed. Even if a model is deceived into attempting one of the denied actions, the OS refuses.
+Seatbelt on macOS and Landlock on Linux wrap every agent subprocess at the kernel level. A sandboxed subprocess cannot write outside the workspace, temp and toolchain cache directories, cannot read credential stores or the runtime's own database and config, and has no network unless the profile allows it or a skill grants it to the MCP servers and toolbox tools it declares (the agent CLI providers always get the network; on Linux only TCP is blocked, and only on kernel 6.7 or newer). Reads of other paths stay allowed. Even if a model is deceived into attempting one of the denied actions, the OS refuses.
 
 Code-level restrictions are defense in depth. OS-level restrictions are the wall.
 
