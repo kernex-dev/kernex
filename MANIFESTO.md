@@ -97,7 +97,7 @@ kernex-providers = "0.14"
 
 ### Platform and Security Teams
 
-You need agents that run in production without giving the model unrestricted access to your infrastructure. Kernex gives you OS-level sandboxing that enforces boundaries even if the model is compromised, a `HookRunner` for pre-tool auditing and rate limiting, structured audit logging, and provider flexibility to point at a private endpoint with no external API calls required.
+You need agents that run in production without giving the model unrestricted access to your infrastructure. Kernex gives you OS-level sandboxing of the processes an agent spawns, so the OS refuses a denied action even when the model is deceived, a `HookRunner` to allow, block, audit or rate-limit the tool calls the built-in executor runs, an audit-log table your host writes to (the runtime has no audit writer of its own), and provider flexibility to point at a private endpoint with no external API calls required. The built-in file tools and `web_fetch` run in-process, outside the OS sandbox, and tool calls made inside the `claude-code` and `opencode` CLIs do not reach the hooks. [SECURITY.md](SECURITY.md) states the limits per platform.
 
 ### Independent Developers
 
