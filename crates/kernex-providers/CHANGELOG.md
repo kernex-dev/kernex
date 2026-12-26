@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.4](https://github.com/kernex-dev/kernex/compare/v0.14.3...v0.14.4) - 2026-12-26
+
+### Fixed
+
+- *(providers)* say why a claude run failed, a model is missing or a path is refused
+- *(providers)* make glob match paths and ** and make grep work without ripgrep
+
 ## [0.14.3](https://github.com/kernex-dev/kernex/compare/v0.14.2...v0.14.3) - 2026-11-29
 
 ### Other
