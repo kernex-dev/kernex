@@ -158,4 +158,100 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Past messages of `project` related to `text`, the best match first.
+    ///
+    /// [`Self::search_messages`] looks for its query as one exact phrase,
+    /// which a new question almost never repeats. This matches any of the
+    /// significant words of `text` and lets the FTS5 rank order the results.
+    pub(super) async fn recall_messages(
+        &self,
+        text: &str,
+        exclude_conversation_id: &str,
+        sender_id: &str,
+        project: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageRow>, MemoryError> {
+        let Some(query) = recall_query(text) else {
+            return Ok(Vec::new());
+        };
+        // The same message asked before carries nothing new, and a message
+        // sent several times would fill the list.
+        let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+            "SELECT m.id, m.conversation_id, m.role, m.content, m.timestamp \
+             FROM messages_fts fts \
+             JOIN messages m ON m.rowid = fts.rowid \
+             JOIN conversations c ON c.id = m.conversation_id \
+             WHERE messages_fts MATCH ? \
+             AND m.conversation_id != ? \
+             AND c.sender_id = ? \
+             AND c.project = ? \
+             AND m.content != ? \
+             ORDER BY rank \
+             LIMIT ?",
+        )
+        .bind(&query)
+        .bind(exclude_conversation_id)
+        .bind(sender_id)
+        .bind(project)
+        .bind(text)
+        .bind((limit * 4) as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| MemoryError::sqlite("recall search failed", e))?;
+
+        let mut out: Vec<MessageRow> = Vec::with_capacity(limit);
+        for (id, conversation_id, role, content, timestamp) in rows {
+            if out.len() == limit {
+                break;
+            }
+            if out.iter().any(|seen| seen.content == content) {
+                continue;
+            }
+            out.push(MessageRow {
+                id,
+                conversation_id,
+                role,
+                content,
+                timestamp: parse_sqlite_timestamp(&timestamp)?,
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// Most words of a message that take part in recall.
+const MAX_RECALL_TERMS: usize = 24;
+
+/// Frequent English and Spanish words that say nothing about the subject.
+/// Words under three letters are dropped before this list is read.
+const RECALL_STOPWORDS: &[&str] = &[
+    "about", "all", "and", "any", "are", "can", "could", "did", "does", "for", "from", "had",
+    "has", "have", "how", "into", "its", "just", "not", "our", "please", "should", "that", "the",
+    "their", "them", "then", "there", "these", "they", "this", "use", "was", "were", "what",
+    "when", "where", "which", "who", "why", "will", "with", "would", "you", "your", "como", "con",
+    "cual", "cuando", "del", "donde", "esta", "este", "esto", "hay", "las", "los", "más", "nos",
+    "para", "pero", "por", "porque", "que", "qué", "ser", "sin", "sobre", "son", "una", "uno",
+];
+
+/// An FTS5 query that matches any significant word of `text`, or `None` when
+/// it has none. Each word is quoted, so no FTS5 operator gets through, and
+/// matches as a prefix, so "deploy" also finds "deploys".
+fn recall_query(text: &str) -> Option<String> {
+    let mut terms: Vec<String> = Vec::new();
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        let word = word.to_lowercase();
+        if word.chars().count() < 3
+            || RECALL_STOPWORDS.contains(&word.as_str())
+            || terms.contains(&word)
+        {
+            continue;
+        }
+        terms.push(word);
+        if terms.len() == MAX_RECALL_TERMS {
+            break;
+        }
+    }
+    let quoted: Vec<String> = terms.iter().map(|t| format!("\"{t}\"*")).collect();
+    (!quoted.is_empty()).then(|| quoted.join(" OR "))
 }
