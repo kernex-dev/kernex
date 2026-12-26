@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.5] - 2026-12-26
+
 ### Fixed
 
 - **kernex-providers**: a tool call that a local model writes into its answer now runs. Qwen3-Coder sometimes leaves out the opening `<tool_call>`, so Ollama returned the call as text and the run ended with nothing done. The call goes through the same allowlist, hooks and permission rules as any other.
