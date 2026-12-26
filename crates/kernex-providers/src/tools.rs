@@ -631,12 +631,17 @@ pub fn builtin_tool_defs() -> Vec<ToolDef> {
                 },
                 ToolDef {
                     name: "read".to_string(),
-                    description: "Read the contents of a file.".to_string(),
+                    description: "Read the contents of a file. A relative path starts at the \
+                        working directory."
+                        .to_string(),
                     parameters: tool_schema_for::<ReadParams>(),
                 },
                 ToolDef {
                     name: "write".to_string(),
-                    description: "Write content to a file (creates or overwrites).".to_string(),
+                    description:
+                        "Write content to a file (creates or overwrites). A relative path \
+                        starts at the working directory."
+                            .to_string(),
                     parameters: tool_schema_for::<WriteParams>(),
                 },
                 ToolDef {

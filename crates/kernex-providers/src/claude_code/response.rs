@@ -3,6 +3,25 @@
 use super::{ClaudeCliResponse, ClaudeCodeProvider};
 use tracing::{debug, error, warn};
 
+/// Why the CLI exited with an error.
+///
+/// With `--output-format json` the CLI reports failures such as a missing
+/// login in the `result` field on stdout and leaves stderr empty, so both
+/// are read.
+pub(super) fn failure_message(stdout: &[u8], stderr: &[u8]) -> String {
+    let result = serde_json::from_slice::<ClaudeCliResponse>(stdout)
+        .ok()
+        .and_then(|resp| resp.result)
+        .unwrap_or_default();
+    let stderr = String::from_utf8_lossy(stderr);
+    match (result.trim(), stderr.trim()) {
+        ("", "") => "it gave no reason".to_string(),
+        (result, "") => result.to_string(),
+        ("", stderr) => stderr.to_string(),
+        (result, stderr) => format!("{result}\n{stderr}"),
+    }
+}
+
 impl ClaudeCodeProvider {
     /// Parse the JSON response from Claude Code CLI, with diagnostic logging.
     pub(super) fn parse_response(
@@ -70,5 +89,30 @@ impl ClaudeCodeProvider {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_message;
+
+    #[test]
+    fn failure_message_reads_the_result_on_stdout() {
+        // Captured from Claude Code 2.1.358 without a login, shortened.
+        let stdout = br#"{"is_error":true,"num_turns":1,"subtype":"success","api_error":"no_credential","result":"Not logged in - Please run /login","type":"result"}"#;
+        assert_eq!(
+            failure_message(stdout, b""),
+            "Not logged in - Please run /login"
+        );
+        assert_eq!(
+            failure_message(stdout, b"warning\n"),
+            "Not logged in - Please run /login\nwarning"
+        );
+    }
+
+    #[test]
+    fn failure_message_falls_back_to_stderr() {
+        assert_eq!(failure_message(b"", b"boom\n"), "boom");
+        assert_eq!(failure_message(b"not json", b""), "it gave no reason");
     }
 }

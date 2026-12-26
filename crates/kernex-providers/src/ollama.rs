@@ -263,7 +263,9 @@ impl Provider for OllamaProvider {
         if !resp.status().is_success() {
             let status = resp.status();
             let text = read_truncated_error_body(resp).await;
-            return Err(ProviderError::Logic(format!("ollama returned {status}: {text}")).into());
+            return Err(
+                ProviderError::Logic(status_message(status, &text, effective_model)).into(),
+            );
         }
 
         let parsed: OllamaChatResponse = resp
@@ -302,6 +304,19 @@ impl Provider for OllamaProvider {
                 false
             }
         }
+    }
+}
+
+/// The error for a refused request. A model that is not downloaded is the
+/// usual cause of a 404, so that one names the command that fetches it.
+fn status_message(status: reqwest::StatusCode, body: &str, model: &str) -> String {
+    if status == reqwest::StatusCode::NOT_FOUND && body.contains("not found") {
+        format!(
+            "ollama has no model '{model}'. Download it with `ollama pull {model}`, \
+             or pick one that `ollama list` shows"
+        )
+    } else {
+        format!("ollama returned {status}: {body}")
     }
 }
 
@@ -362,9 +377,7 @@ impl OllamaProvider {
             if !resp.status().is_success() {
                 let status = resp.status();
                 let text = read_truncated_error_body(resp).await;
-                return Err(
-                    ProviderError::Logic(format!("ollama returned {status}: {text}")).into(),
-                );
+                return Err(ProviderError::Logic(status_message(status, &text, model)).into());
             }
 
             let parsed: OllamaChatResponse = resp.json().await.map_err(|e| {
@@ -461,6 +474,16 @@ impl OllamaProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_missing_model_names_the_pull_command() {
+        // Body as Ollama 0.30.10 sends it.
+        let body = r#"{"error":"model 'llama3.2' not found"}"#;
+        let msg = status_message(reqwest::StatusCode::NOT_FOUND, body, "llama3.2");
+        assert!(msg.contains("`ollama pull llama3.2`"), "{msg}");
+        let msg = status_message(reqwest::StatusCode::BAD_REQUEST, "bad", "llama3.2");
+        assert_eq!(msg, "ollama returned 400 Bad Request: bad");
+    }
 
     #[test]
     fn test_ollama_provider_name() {

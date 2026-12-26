@@ -447,7 +447,12 @@ impl ProviderFactory {
                 .with_sandbox_dirs(sandbox_dirs);
                 Ok(Box::new(p))
             }
-            _ => Err(ProviderError::Logic(format!("Unknown provider type: {provider}")).into()),
+            _ => Err(ProviderError::Logic(format!(
+                "Unknown provider type: {provider}. Use one of: claude-code, opencode, \
+                 anthropic, openai, ollama, gemini, openrouter, groq, mistral, deepseek, \
+                 fireworks, xai"
+            ))
+            .into()),
         }
     }
 

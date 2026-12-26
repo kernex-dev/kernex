@@ -207,10 +207,10 @@ impl ClaudeCodeProvider {
             .map_err(|e| ProviderError::Logic(format!("failed to run {label}: {e}")))?;
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(ProviderError::Logic(format!(
-                "{label} exited with {}: {stderr}",
-                output.status
+                "{label} exited with {}: {}",
+                output.status,
+                super::response::failure_message(&output.stdout, &output.stderr)
             ))
             .into());
         }
