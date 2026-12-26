@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.4] - 2026-12-26
+
 ### Changed
 
 - **kernex-memory**: recall reads only conversations of the active project.
