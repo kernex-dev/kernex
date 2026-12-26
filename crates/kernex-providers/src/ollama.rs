@@ -12,6 +12,7 @@ use std::time::Instant;
 use tracing::{debug, info, warn};
 
 use crate::http_retry::{printable_url, read_truncated_error_body, request_error, send_with_retry};
+use crate::text_tool_call::split_tool_calls;
 use crate::tools::{build_response, tools_enabled, ToolDef, ToolExecutor};
 
 /// Default max agentic loop iterations.
@@ -134,6 +135,35 @@ struct OllamaChatResponse {
     eval_count: Option<u64>,
     #[serde(default)]
     prompt_eval_count: Option<u64>,
+}
+
+/// Turn a tool call the model wrote as text into a real one, so that it runs
+/// and the next request shows it to the model in the right form.
+fn recover_text_tool_calls(message: &mut OllamaChatMessage, offered: &[ToolDef]) {
+    if message.tool_calls.as_ref().is_some_and(|c| !c.is_empty()) {
+        return;
+    }
+    let Some((prose, calls)) = message
+        .content
+        .as_deref()
+        .and_then(|text| split_tool_calls(text, offered))
+    else {
+        return;
+    };
+    debug!("ollama: recovered {} tool call(s) from text", calls.len());
+    let prose = prose.to_string();
+    message.content = Some(prose);
+    message.tool_calls = Some(
+        calls
+            .into_iter()
+            .map(|call| OllamaToolCall {
+                function: OllamaFunctionCall {
+                    name: call.name,
+                    arguments: call.arguments,
+                },
+            })
+            .collect(),
+    );
 }
 
 /// Convert ToolDef to Ollama format.
@@ -394,9 +424,10 @@ impl OllamaProvider {
                 total_tokens += p;
             }
 
-            let Some(assistant_msg) = parsed.message else {
+            let Some(mut assistant_msg) = parsed.message else {
                 break;
             };
+            recover_text_tool_calls(&mut assistant_msg, &all_tool_defs);
 
             // Check for tool calls.
             if let Some(ref tool_calls) = assistant_msg.tool_calls {
@@ -648,10 +679,26 @@ mod tests {
         );
     }
 
-    /// A stub that records every request body. Its first answer asks for
-    /// `bash` to create `marker`; every later answer is plain text.
+    /// A stub whose first answer asks for `bash` to create `marker`.
     async fn spawn_recording_stub(
         marker: std::path::PathBuf,
+    ) -> (
+        std::net::SocketAddr,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        spawn_message_stub(
+            serde_json::json!({"role": "assistant", "tool_calls": [{"function": {
+                "name": "bash",
+                "arguments": {"command": format!("touch '{}'", marker.display())},
+            }}]}),
+        )
+        .await
+    }
+
+    /// A stub that records every request body. It answers with
+    /// `first_message`, and with plain text from then on.
+    async fn spawn_message_stub(
+        first_message: serde_json::Value,
     ) -> (
         std::net::SocketAddr,
         std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -667,7 +714,7 @@ mod tests {
                     break;
                 };
                 let bodies = bodies_srv.clone();
-                let marker = marker.clone();
+                let first_message = first_message.clone();
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 262_144];
                     let mut read = 0usize;
@@ -703,10 +750,7 @@ mod tests {
                     let body = if first {
                         serde_json::json!({
                             "model": "stub",
-                            "message": {"role": "assistant", "tool_calls": [{"function": {
-                                "name": "bash",
-                                "arguments": {"command": format!("touch '{}'", marker.display())},
-                            }}]},
+                            "message": first_message,
                             "eval_count": 1,
                             "prompt_eval_count": 1,
                         })
@@ -792,6 +836,45 @@ mod tests {
         let resp = provider.complete(&ctx).await.unwrap();
         assert_eq!(resp.text, "done");
         assert!(marker.exists(), "the allowed tool did not run");
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_written_as_text_runs_like_any_other() {
+        for (allowed, ran) in [("Bash", true), ("Read", false)] {
+            let ws = tempfile::tempdir().unwrap();
+            let marker = ws.path().join("marker");
+            let text = format!(
+                "I'll create it.\n\n<function=bash>\n<parameter=command>\ntouch '{}'\n</parameter>\n</function>\n</tool_call>",
+                marker.display()
+            );
+            let (addr, bodies) =
+                spawn_message_stub(serde_json::json!({"role": "assistant", "content": text})).await;
+            let provider = OllamaProvider::from_config(
+                format!("http://{addr}"),
+                "stub".into(),
+                Some(ws.path().to_path_buf()),
+            )
+            .unwrap();
+            let mut ctx = Context::new("run the command");
+            ctx.max_turns = Some(4);
+            ctx.allowed_tools = Some(vec![allowed.to_string()]);
+
+            let resp = provider.complete(&ctx).await.unwrap();
+            assert_eq!(marker.exists(), ran, "allowed: {allowed}");
+            if !ran {
+                // A tool that was not offered is not a call.
+                assert_eq!(resp.text, text);
+                continue;
+            }
+            assert_eq!(resp.text, "done");
+            let bodies = bodies.lock().unwrap();
+            let second: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+            let messages = second["messages"].as_array().unwrap();
+            let sent = &messages[messages.len() - 2];
+            assert_eq!(sent["content"], "I'll create it.");
+            assert_eq!(sent["tool_calls"][0]["function"]["name"], "bash");
+            assert_eq!(messages[messages.len() - 1]["role"], "tool");
+        }
     }
 
     #[tokio::test]

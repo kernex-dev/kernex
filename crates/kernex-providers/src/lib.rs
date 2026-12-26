@@ -52,6 +52,7 @@ mod openai_wire;
 pub mod opencode;
 pub mod openrouter;
 mod sandbox_dirs;
+mod text_tool_call;
 pub mod tool_params;
 pub(crate) mod tools;
 
