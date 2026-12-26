@@ -1,70 +1,7 @@
-//! Helper functions for context building: onboarding stages, system prompt
-//! composition, language detection, and relative time formatting.
+//! Helper functions for context building: system prompt composition,
+//! language detection, and relative time formatting.
 
 use super::context::format_user_profile;
-
-/// Compute the next onboarding stage based on current state.
-///
-/// Stages are sequential — can't skip. Each fires exactly once then advances.
-/// - Stage 0: First contact (intro)
-/// - Stage 1: 1+ real facts → teach /help
-/// - Stage 2: 3+ real facts → teach personality
-/// - Stage 3: First task created → teach task management
-/// - Stage 4: 5+ real facts → teach projects
-/// - Stage 5: Done (no more hints)
-pub(super) fn compute_onboarding_stage(
-    current_stage: u8,
-    real_fact_count: usize,
-    has_tasks: bool,
-) -> u8 {
-    match current_stage {
-        0 if real_fact_count >= 1 => 1,
-        1 if real_fact_count >= 3 => 2,
-        2 if has_tasks => 3,
-        3 if real_fact_count >= 5 => 4,
-        4 => 5,
-        _ => current_stage,
-    }
-}
-
-/// Return the onboarding hint text for a given stage, or `None` if no hint.
-pub(super) fn onboarding_hint_text(stage: u8, language: &str) -> Option<String> {
-    match stage {
-        0 => Some(format!(
-            "\n\nThis is your first conversation with this person. Respond ONLY with this \
-             introduction in {language} (adapt naturally, do NOT translate literally):\n\n\
-             Start with '\u{1f44b}' followed by an appropriate greeting in {language} on the same line.\n\n\
-             Glad to have them here. You are their personal agent — \
-             but before jumping into action, you'd like to get to know them a bit.\n\n\
-             Ask their name and what they do, so you can be more useful from the start.\n\n\
-             Do NOT mention infrastructure, Rust, Claude, or any technical details. \
-             Do NOT answer their message yet. Just this introduction, nothing else.",
-        )),
-        1 => Some(format!(
-            "\n\nOnboarding hint: This person is new. At the end of your response, \
-             casually mention that they can ask you anything or type /help to see what you can do. \
-             Keep it brief and natural — one sentence max. Respond in {language}."
-        )),
-        2 => Some(format!(
-            "\n\nOnboarding hint: This person hasn't customized your personality yet. \
-             At the end of your response, casually mention they can tell you how to behave \
-             (e.g. 'be more casual') or use /personality. One sentence max, only if it fits naturally. \
-             Respond in {language}."
-        )),
-        3 => Some(format!(
-            "\n\nOnboarding hint: This person just created their first task! \
-             At the end of your response, briefly mention they can say 'show my tasks' \
-             or type /tasks to see scheduled items. One sentence max. Respond in {language}."
-        )),
-        4 => Some(format!(
-            "\n\nOnboarding hint: This person is getting comfortable. \
-             At the end of your response, briefly mention they can organize work into projects — \
-             just say 'create a project' or type /projects to see how. One sentence max. \
-             Respond in {language}."
-        )),
-        _ => None,
-    }
-}
 
 /// Parameters for building a dynamic system prompt.
 #[allow(clippy::type_complexity)]
@@ -77,14 +14,13 @@ pub(super) struct SystemPromptContext<'a> {
     pub outcomes: &'a [(i32, String, String, String)],
     pub lessons: &'a [(String, String, String)],
     pub language: &'a str,
-    pub onboarding_hint: Option<u8>,
     /// A summary of the oldest messages, made when the history overflowed.
     pub compact_summary: Option<&'a str>,
 }
 
 /// Build a dynamic system prompt: the base rules, then everything recalled
 /// from memory inside one block marked as reference data
-/// ([`super::recalled`]), then the language and onboarding instructions.
+/// ([`super::recalled`]), then the language instruction.
 pub(super) fn build_system_prompt(ctx: &SystemPromptContext<'_>) -> String {
     let mut prompt = String::from(ctx.base_rules);
     prompt.push_str(&super::recalled::block(&recalled_sections(ctx)));
@@ -188,19 +124,10 @@ fn instructions(prompt: &mut String, ctx: &SystemPromptContext<'_>) {
     } else {
         "English"
     };
-    prompt.push_str(&format!("\n\nIMPORTANT: Always respond in {language}."));
-
-    if let Some(stage) = ctx.onboarding_hint {
-        if let Some(hint) = onboarding_hint_text(stage, language) {
-            prompt.push_str(&hint);
-        }
-    }
-
-    prompt.push_str(
-        "\n\nIf the user explicitly asks you to change language (e.g. 'speak in French'), \
-         respond in the requested language. Include LANG_SWITCH: <language> on its own line \
-         at the END of your response.",
-    );
+    prompt.push_str(&format!(
+        "\n\nIMPORTANT: Answer in the language of the user's current message. \
+         If that is unclear, respond in {language}."
+    ));
 }
 
 /// Whether `name` reads as a language name, at most 32 characters: one or

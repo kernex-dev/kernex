@@ -14,11 +14,7 @@ use kernex_core::{
 
 // Re-export helpers so existing `super::context::*` paths in tests keep working.
 pub use super::context_helpers::detect_language;
-#[cfg(test)]
-pub(super) use super::context_helpers::onboarding_hint_text;
-pub(super) use super::context_helpers::{
-    build_system_prompt, compute_onboarding_stage, SystemPromptContext,
-};
+pub(super) use super::context_helpers::{build_system_prompt, SystemPromptContext};
 
 /// Identity fact keys — shown first in the user profile.
 const IDENTITY_KEYS: &[&str] = &["name", "preferred_name", "pronouns"];
@@ -231,71 +227,16 @@ impl Store {
             None
         };
 
-        // Resolve language: stored preference > auto-detect > English.
-        let language =
-            if let Some((_, lang)) = facts.iter().find(|(k, _)| k == "preferred_language") {
-                lang.clone()
-            } else {
-                let detected = detect_language(&incoming.text).to_string();
-                if needs.store {
-                    let _ = self
-                        .store_fact(&incoming.sender_id, "preferred_language", &detected)
-                        .await;
-                }
-                detected
-            };
-
-        // Progressive onboarding: compute stage and inject hint on transitions.
-        let real_fact_count = facts
+        // The language to fall back on: a stored preference, else the one this
+        // message seems to be in. The guess is not stored, so one message
+        // does not settle the language of every later one.
+        let language = facts
             .iter()
-            .filter(|(k, _)| !SYSTEM_FACT_KEYS.contains(&k.as_str()))
-            .count();
-        let has_tasks = !pending_tasks.is_empty();
-
-        let current_stage: u8 = facts
-            .iter()
-            .find(|(k, _)| k == "onboarding_stage")
-            .and_then(|(_, v)| v.parse().ok())
-            .unwrap_or(0);
-
-        let new_stage = compute_onboarding_stage(current_stage, real_fact_count, has_tasks);
-
-        // Onboarding advances by storing its stage, so a call that stores
-        // nothing shows no hint.
-        let onboarding_hint = if !needs.store {
-            None
-        } else if new_stage != current_stage {
-            let _ = self
-                .store_fact(
-                    &incoming.sender_id,
-                    "onboarding_stage",
-                    &new_stage.to_string(),
-                )
-                .await;
-            Some(new_stage)
-        } else if current_stage == 0 && real_fact_count == 0 {
-            Some(0u8)
-        } else {
-            if facts.iter().all(|(k, _)| k != "onboarding_stage") && current_stage == 0 {
-                let bootstrapped = compute_onboarding_stage(0, real_fact_count, has_tasks);
-                let final_stage = (0..=4).fold(0u8, |s, _| {
-                    compute_onboarding_stage(s, real_fact_count, has_tasks)
-                });
-                if final_stage > 0 {
-                    let _ = self
-                        .store_fact(
-                            &incoming.sender_id,
-                            "onboarding_stage",
-                            &final_stage.to_string(),
-                        )
-                        .await;
-                }
-                let _ = bootstrapped;
-                None
-            } else {
-                None
-            }
-        };
+            .find(|(k, _)| k == "preferred_language")
+            .map_or_else(
+                || detect_language(&incoming.text).to_string(),
+                |(_, lang)| lang.clone(),
+            );
 
         let facts_for_prompt: &[(String, String)] = if needs.profile { &facts } else { &[] };
         let system_prompt = build_system_prompt(&SystemPromptContext {
@@ -307,7 +248,6 @@ impl Store {
             outcomes: &outcomes,
             lessons: &lessons,
             language: &language,
-            onboarding_hint,
             compact_summary: compact_summary.as_deref(),
         });
 
