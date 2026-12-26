@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **kernex-runtime**: the `memory_agent` and `full_stack` examples run to the end. Both stored an outcome with a score of 5, which the table rejects (it accepts -1, 0 and 1). CI now runs them.
+
+## [0.14.3] - 2026-12-26
+
+### Changed
+
+- Documentation only: the READMEs, crate docs and manifesto describe pipelines, memory, hooks and providers as the code ships them.
+
+## [0.14.2] - 2026-11-28
+
+### Changed
+
+- Dependency updates that build on Rust 1.86. No API change.
+
+## [0.14.1] - 2026-11-27
+
 ### Changed
 
 - **kernex-core**: the `ollama` config default model moves from `llama3` to `llama3.2`, the model the provider factory already used. An empty `[provider.ollama]` and the factory now pick the same model.

@@ -1,21 +1,14 @@
 # AGENTS.md
 
-This repository follows the three-layer Claude documentation model. Project
-instructions live in [`CLAUDE.md`](CLAUDE.md) (Layer 2) and on-demand context
-lives in [`.claude/docs/`](.claude/docs/) (Layer 3).
-
-If your agent (Codex, Cursor, Qwen-Coder, Gemini, Aider, etc.) reads
-`AGENTS.md` rather than `CLAUDE.md`, treat the two files as equivalent: the
-canonical guidance is in `CLAUDE.md`. There is no separate AGENTS-only
-contract.
+Instructions for coding agents (Codex, Cursor, Gemini, Aider, Claude Code
+and others) that work in this repository.
 
 ## Quick links
 
-- Project rules and dev commands: [`CLAUDE.md`](CLAUDE.md)
-- Static reference (architecture, deployment, schemas): [`.claude/docs/CONTEXT.md`](.claude/docs/CONTEXT.md)
-- Append-only learnings (decisions, gotchas, audit punch-lists): [`.claude/docs/LEARNINGS.md`](.claude/docs/LEARNINGS.md)
-- Security policy: [`SECURITY.md`](SECURITY.md)
-- Contributing guide: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Architecture, crates and API overview: [`README.md`](README.md)
+- Code standards, tracing rules and commit style: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Security policy and sandbox limits: [`SECURITY.md`](SECURITY.md)
+- Release history: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Pre-commit gate
 
