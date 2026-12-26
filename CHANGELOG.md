@@ -7,8 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **kernex-memory**: recall reads only conversations of the active project.
+- **kernex-providers**: the `glob` tool, and `grep` without ripgrep, skip `.git`, `node_modules` and `target` unless the pattern names them.
+
+### Removed
+
+- **kernex-memory**: the onboarding stages of the system prompt, the hints at `/help`, `/personality`, `/tasks` and `/projects`, and the `LANG_SWITCH` marker.
+
 ### Fixed
 
+- **kernex-memory**: the first message gets an answer. Until a user fact was stored, the system prompt told the model to introduce itself, ask for a name and "not answer their message yet".
+- **kernex-memory**: a new question recalls related past messages. The whole question was searched as one exact phrase, so almost nothing was ever recalled. Any of its significant words now matches, the best match first.
+- **kernex-providers**: the `glob` tool finds files for patterns with a path or `**`, such as `src/*.rs` and `**/*.rs`. They never matched. Braces work too, and results come newest first, as the tool's description says.
+- **kernex-providers**: without ripgrep installed, the `grep` tool reads `a|b`, `+` and `(..)` as ripgrep does, and its `glob` filter applies.
+- **kernex-providers**: a failed `claude` run reports the reason the CLI prints on stdout, such as a missing login, and not only its exit status.
+- **kernex-providers**: a model Ollama does not have gives an error that says how to download it. An unknown provider type lists the valid ones, and a refused path says to use a relative one.
 - **kernex-runtime**: the `memory_agent` and `full_stack` examples run to the end. Both stored an outcome with a score of 5, which the table rejects (it accepts -1, 0 and 1). CI now runs them.
 
 ## [0.14.3] - 2026-12-26
