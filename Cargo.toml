@@ -49,6 +49,7 @@ async-trait = "0.1"
 http = "1"
 schemars = "0.8"
 serde_yaml_ng = "0.10"
+glob = "0.3"
 # Test-only. Each test gets a unique random path with RAII cleanup, eliminating
 # the cross-test races the prior `temp_dir().join("__kernex_…__")` pattern hit.
 tempfile = "3"

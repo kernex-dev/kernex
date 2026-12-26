@@ -20,6 +20,7 @@ tracing = { workspace = true }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
+glob = { workspace = true }
 secrecy = { version = "0.8", features = ["serde"] }
 schemars = { workspace = true }
 futures-util = "0.3"

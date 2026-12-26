@@ -30,10 +30,12 @@ fn ok(content: impl Into<String>) -> ToolResult {
 }
 
 /// The one answer for every refused path. It names the path as the caller
-/// gave it and not the rule that matched.
+/// gave it and not the rule that matched. A model that guessed an absolute
+/// path learns how to name a file in the workspace.
 fn denied(path: &str) -> ToolResult {
     error(format!(
-        "Access denied: {path} is outside the tool scope or protected"
+        "Access denied: {path} is outside the tool scope or protected. \
+         Use a path relative to the working directory, such as src/main.rs"
     ))
 }
 
@@ -137,6 +139,90 @@ fn without_excluded(output: &str, excluded: &[PathBuf]) -> String {
             kept.push('\n');
             kept
         })
+}
+
+/// Directories a search leaves out unless the pattern names them: git's own
+/// data, and dependencies and build output that would bury the project files.
+const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+
+fn skipped_dirs(pattern: &str) -> impl Iterator<Item = &'static str> + '_ {
+    SKIPPED_DIRS
+        .into_iter()
+        .filter(move |dir| !pattern.split('/').any(|part| part == *dir))
+}
+
+/// Upper bound on the patterns one brace expression expands to.
+const MAX_BRACE_EXPANSIONS: usize = 64;
+
+/// Expand `*.{ts,tsx}` into `*.ts` and `*.tsx`. Text without a complete
+/// group is returned as it is.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let mut done = Vec::new();
+    let mut pending = vec![pattern.to_string()];
+    while let Some(p) = pending.pop() {
+        // The innermost group: the last `{` and the first `}` after it.
+        let group = p
+            .rfind('{')
+            .and_then(|open| p[open..].find('}').map(|len| (open, open + len)));
+        match group {
+            Some((open, close)) if done.len() + pending.len() < MAX_BRACE_EXPANSIONS => {
+                for option in p[open + 1..close].split(',').rev() {
+                    pending.push(format!("{}{option}{}", &p[..open], &p[close + 1..]));
+                }
+            }
+            _ => done.push(p),
+        }
+    }
+    done
+}
+
+/// A glob as a model writes it. A pattern without `/` matches a file name at
+/// any depth; one with `/` matches the path below the search root.
+struct GlobMatcher {
+    patterns: Vec<glob::Pattern>,
+    by_name: bool,
+}
+
+impl GlobMatcher {
+    fn new(pattern: &str) -> Result<Self, glob::PatternError> {
+        let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
+        let patterns = expand_braces(pattern)
+            .iter()
+            .map(|p| glob::Pattern::new(p))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            patterns,
+            by_name: !pattern.contains('/'),
+        })
+    }
+
+    fn matches(&self, path: &Path, base: &Path) -> bool {
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..Default::default()
+        };
+        let subject = if self.by_name {
+            path.file_name().map(Path::new)
+        } else {
+            path.strip_prefix(base).ok()
+        };
+        self.patterns.iter().any(|p| {
+            subject.is_some_and(|s| p.matches_path_with(s, options))
+                || (p.as_str().starts_with('/') && p.matches_path_with(path, options))
+        })
+    }
+}
+
+/// One path per line, the most recently modified first.
+fn newest_first<'a>(paths: impl Iterator<Item = &'a str>) -> String {
+    let mut found: Vec<_> = paths
+        .map(|p| {
+            let modified = std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok();
+            (std::cmp::Reverse(modified), p)
+        })
+        .collect();
+    found.sort();
+    found.iter().map(|(_, p)| format!("{p}\n")).collect()
 }
 
 impl ToolExecutor {
@@ -305,11 +391,26 @@ impl ToolExecutor {
                 "-r".to_string(),
                 "-n".to_string(),
                 "-H".to_string(),
-                "--include=*".to_string(),
+                // Extended syntax, so `a|b`, `+` and `(..)` mean what they
+                // mean in ripgrep.
+                "-E".to_string(),
+                // No "Binary file matches" lines, as in ripgrep.
+                "-I".to_string(),
             ];
+            // ripgrep skips what .gitignore names; grep does not read it.
+            let root_name = search_path.file_name().and_then(|n| n.to_str());
+            for dir in skipped_dirs(glob_pattern.unwrap_or("")) {
+                // grep applies the exclusion to the root as well.
+                if root_name != Some(dir) {
+                    a.push(format!("--exclude-dir={dir}"));
+                }
+            }
             if let Some(g) = glob_pattern {
-                // grep --include only supports simple globs; best-effort.
-                a.push(format!("--include={g}"));
+                // grep --include compares the file name only; best-effort.
+                for g in expand_braces(g) {
+                    let name = g.rsplit('/').next().unwrap_or(&g);
+                    a.push(format!("--include={name}"));
+                }
             }
             ("grep", a)
         };
@@ -369,32 +470,35 @@ impl ToolExecutor {
 
         debug!("tool/glob: pattern={pattern} base={}", base.display());
 
-        // Shell out to `find` with safe pre-split argv (no shell interpolation).
-        // Translate glob to find -name; for recursive patterns (**) use -path.
-        let (flag, pat) = if pattern.contains('/') || pattern.contains("**") {
-            ("-path", format!("./{pattern}"))
-        } else {
-            ("-name", pattern.to_string())
+        let matcher = match GlobMatcher::new(pattern) {
+            Ok(m) => m,
+            Err(e) => return error(format!("Error: invalid glob pattern '{pattern}': {e}")),
         };
 
+        // `find` lists the files and the pattern is matched here: `find` has
+        // no `**`, and its `-path` compares the whole absolute path.
         let mut cmd =
             match kernex_sandbox::try_protected_command("find", &self.scope, &self.sandbox_profile)
             {
                 Ok(c) => c,
                 Err(e) => return error(format!("Refusing to run find: {e}")),
             };
-        cmd.arg(base.as_os_str())
-            .arg(flag)
-            .arg(&pat)
-            .arg("-not")
-            .arg("-path")
-            .arg("*/.git/*");
+        cmd.arg(base.as_os_str()).args(["-mindepth", "1"]);
+        for dir in skipped_dirs(pattern) {
+            cmd.args(["-name", dir, "-prune", "-o"]);
+        }
+        cmd.arg("-print");
         cmd.kill_on_drop(true);
 
         match tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output()).await {
             Ok(Ok(output)) => {
                 let stdout = without_excluded(&String::from_utf8_lossy(&output.stdout), &excluded);
-                let stdout = self.without_rule_denied("glob", stdout);
+                let matched = newest_first(
+                    stdout
+                        .lines()
+                        .filter(|line| matcher.matches(Path::new(line), &base)),
+                );
+                let stdout = self.without_rule_denied("glob", matched);
                 if stdout.is_empty() {
                     ok("(no files matched)")
                 } else {
@@ -648,6 +752,96 @@ mod tests {
         let glob = tools.exec_glob(&json!({"pattern": "*"})).await;
         assert!(glob.content.contains("a.rs"), "{}", glob.content);
         assert!(!glob.content.contains("token"), "{}", glob.content);
+    }
+
+    #[tokio::test]
+    async fn test_glob_matches_paths_and_recursive_patterns() {
+        let fx = Fixture::new();
+        for dir in ["ws/src/deep", "ws/node_modules/dep", "ws/.git"] {
+            std::fs::create_dir_all(fx.root.join(dir)).unwrap();
+        }
+        for file in [
+            "ws/main.rs",
+            "ws/src/deep/b.rs",
+            "ws/src/c.ts",
+            "ws/node_modules/dep/d.rs",
+            "ws/.git/e.rs",
+        ] {
+            std::fs::write(fx.root.join(file), "x").unwrap();
+        }
+        let tools = fx.executor(Default::default());
+        let ws = fx.path("ws");
+        let cases: [(&str, Option<&str>, &[&str]); 9] = [
+            ("**/*.rs", None, &["main.rs", "src/a.rs", "src/deep/b.rs"]),
+            ("*.rs", None, &["main.rs", "src/a.rs", "src/deep/b.rs"]),
+            ("src/*.rs", None, &["src/a.rs"]),
+            ("./src/*.rs", None, &["src/a.rs"]),
+            ("src/**/*.rs", None, &["src/a.rs", "src/deep/b.rs"]),
+            ("**/*.rs", Some("src"), &["src/a.rs", "src/deep/b.rs"]),
+            ("src/*.{rs,ts}", None, &["src/a.rs", "src/c.ts"]),
+            ("node_modules/**/*.rs", None, &["node_modules/dep/d.rs"]),
+            ("src/*.py", None, &[]),
+        ];
+        for (pattern, path, expected) in cases {
+            let mut args = json!({"pattern": pattern});
+            if let Some(path) = path {
+                args["path"] = json!(path);
+            }
+            let result = tools.exec_glob(&args).await;
+            assert!(!result.is_error, "{pattern}: {}", result.content);
+            let mut found: Vec<_> = result
+                .content
+                .lines()
+                .filter_map(|l| l.strip_prefix(&format!("{ws}/")))
+                .collect();
+            found.sort_unstable();
+            assert_eq!(found, expected, "{pattern}: {}", result.content);
+        }
+
+        let bad = tools.exec_glob(&json!({"pattern": "src/***"})).await;
+        assert!(
+            bad.is_error && bad.content.contains("invalid glob"),
+            "{}",
+            bad.content
+        );
+    }
+
+    /// Holds for ripgrep and for the `grep` fallback, whichever is installed.
+    #[tokio::test]
+    async fn test_grep_alternation_and_file_filter() {
+        let fx = Fixture::new();
+        std::fs::write(fx.root.join("ws/src/b.ts"), "needle\n").unwrap();
+        std::fs::write(fx.root.join("ws/src/c.py"), "other\n").unwrap();
+        let tools = fx.executor(Default::default());
+
+        let either = tools
+            .exec_grep(&json!({"pattern": "needle|other", "path": "src"}))
+            .await;
+        for file in ["a.rs", "b.ts", "c.py"] {
+            assert!(either.content.contains(file), "{}", either.content);
+        }
+
+        let filtered = tools
+            .exec_grep(&json!({"pattern": "needle", "path": "src", "glob": "*.{rs,py}"}))
+            .await;
+        assert!(filtered.content.contains("a.rs"), "{}", filtered.content);
+        assert!(!filtered.content.contains("b.ts"), "{}", filtered.content);
+    }
+
+    #[test]
+    fn test_newest_first_orders_by_modification_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("a"), dir.path().join("b"));
+        for (path, secs) in [(&old, 1_000), (&new, 2_000)] {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        }
+        let (old, new) = (old.to_string_lossy(), new.to_string_lossy());
+        assert_eq!(
+            newest_first([&*old, &*new].into_iter()),
+            format!("{new}\n{old}\n")
+        );
     }
 
     #[test]
