@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
         .store_outcome(
             sender,
             "helpfulness",
-            5,
+            1, // -1, 0 or 1
             "Great code review",
             "user",
             project,

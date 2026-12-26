@@ -368,10 +368,10 @@ impl Provider for MyProvider {
 |---------|-------------|---------------|-----|
 | `hello_world` | One request to a local LLM, no memory or skills | Ollama running | `cargo run --example hello_world` |
 | `simple_chat` | Interactive chat with local LLM | Ollama running | `cargo run --example simple_chat` |
-| `memory_agent` | Stores facts and lessons in an in-memory store, then exits with a `CHECK constraint failed` error at its outcome step (it passes a score of 5; the table accepts -1, 0 and 1) | None | `cargo run --example memory_agent` |
+| `memory_agent` | Stores facts, lessons and an outcome in an in-memory store | None | `cargo run --example memory_agent` |
 | `skill_loader` | Load skills and match triggers | None | `cargo run --example skill_loader` |
 | `pipeline_loader` | Multi-agent topology demo | None | `cargo run --example pipeline_loader` |
-| `full_stack` | Meant to show memory, skill matching and two sequential `Runtime::complete` calls against a mock provider (no corrective loop, no topology). It exits at step 2 with the same `CHECK constraint failed` error when it stores an outcome with score 5, before the skill matching and provider calls run | None | `cargo run --example full_stack` |
+| `full_stack` | Memory, skill matching and two sequential `Runtime::complete` calls against a mock provider (no corrective loop, no topology) | None | `cargo run --example full_stack` |
 
 All examples are in [`crates/kernex-runtime/examples/`](crates/kernex-runtime/examples/).
 

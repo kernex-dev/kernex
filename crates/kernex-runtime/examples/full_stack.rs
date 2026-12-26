@@ -148,7 +148,7 @@ async fn main() -> anyhow::Result<()> {
         .store_outcome(
             user,
             "review_quality",
-            5,
+            1, // -1, 0 or 1
             "Previous review caught a critical path traversal bug.",
             "user",
             project,
@@ -156,7 +156,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
 
     let facts = runtime.store.get_all_facts().await?;
-    let lessons = runtime.store.get_lessons(user, None).await?;
+    let lessons = runtime.store.get_lessons(user, Some(project)).await?;
 
     println!("[2/5] Memory pre-populated");
     println!("  Facts ({}):", facts.len());
@@ -168,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
         let preview = &rule[..rule.len().min(65)];
         println!("    [{domain}] {preview}...");
     }
-    println!("  Outcome: review_quality +5");
+    println!("  Outcome: review_quality +1");
     println!();
 
     // [3/5] Skill trigger matching.

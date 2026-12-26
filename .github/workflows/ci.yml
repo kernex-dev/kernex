@@ -125,6 +125,10 @@ jobs:
           prefix-key: ${{ env.CACHE_NAMESPACE }}
       - name: Build examples
         run: cargo build --workspace --examples --locked
+      - name: Run the examples that need no provider
+        run: |
+          cargo run --locked -p kernex-runtime --example memory_agent
+          cargo run --locked -p kernex-runtime --example full_stack
       - name: Compile benches (no run)
         run: cargo bench --workspace --no-run --locked
 
