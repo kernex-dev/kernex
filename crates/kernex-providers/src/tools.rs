@@ -381,13 +381,12 @@ impl ToolExecutor {
             };
         cmd.arg("-c").arg(command);
         cmd.current_dir(&self.workspace_path);
-        // Kill the child process when the handle is dropped (e.g. on timeout).
-        cmd.kill_on_drop(true);
 
-        // Capture output with timeout. kill_on_drop ensures no orphan processes.
-        match tokio::time::timeout(
+        // Capture output with timeout. Process-group cleanup ensures no
+        // orphan processes (including grandchildren under sandbox-exec).
+        match crate::cli_support::run_with_timeout(
+            cmd,
             std::time::Duration::from_secs(BASH_TIMEOUT_SECS),
-            cmd.output(),
         )
         .await
         {
@@ -460,6 +459,8 @@ impl ToolExecutor {
             };
         cmd.args(&tb.args);
         cmd.current_dir(&self.workspace_path);
+        #[cfg(unix)]
+        cmd.process_group(0);
         cmd.kill_on_drop(true);
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
@@ -502,6 +503,7 @@ impl ToolExecutor {
                 };
             }
         };
+        let group = child.id();
 
         // Write arguments as JSON to stdin.
         if let Some(mut stdin) = child.stdin.take() {
@@ -513,6 +515,9 @@ impl ToolExecutor {
                     let _ = tokio::io::AsyncWriteExt::write_all(&mut stdin, json.as_bytes()).await;
                 }
                 Err(e) => {
+                    if let Some(g) = group {
+                        kernex_sandbox::kill_process_group(g);
+                    }
                     let _ = child.kill().await;
                     return ToolResult {
                         content: format!("Failed to serialize args for toolbox '{}': {e}", tb.name),
@@ -523,9 +528,14 @@ impl ToolExecutor {
             // Drop stdin to signal EOF.
         }
 
+        let wait = child.wait_with_output();
+        tokio::pin!(wait);
+        // Declared after `wait` so the group is killed while the child is
+        // still unreaped on timeout or cancellation.
+        let _guard = crate::cli_support::GroupGuard(group);
         match tokio::time::timeout(
             std::time::Duration::from_secs(TOOLBOX_TIMEOUT_SECS),
-            child.wait_with_output(),
+            &mut wait,
         )
         .await
         {
@@ -1563,5 +1573,29 @@ mod tests {
         let s = "Hello \u{1f30d} World";
         let result = truncate_output(s, 8);
         assert!(!result.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_exec_bash_cancel_kills_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().canonicalize().unwrap();
+        let marker = ws.join("grandchild");
+        let dirs = crate::SandboxDirs::new().with_data_dir(ws.join(".kernex"));
+        let executor = ToolExecutor::new(ws.clone()).with_sandbox_dirs(&dirs);
+
+        let cmd = format!("( sleep 1; touch '{}' ) & sleep 5", marker.display());
+        let timed_out = tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            executor.exec_bash(&serde_json::json!({"command": cmd})),
+        )
+        .await;
+        assert!(timed_out.is_err(), "bash command should have timed out");
+
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert!(
+            !marker.exists(),
+            "backgrounded child outlived cancelled exec_bash"
+        );
     }
 }

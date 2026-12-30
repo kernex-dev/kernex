@@ -140,7 +140,7 @@ pub(crate) fn servers_for_cli(
 }
 
 /// Ends the child's process group when dropped.
-struct GroupGuard(Option<u32>);
+pub(crate) struct GroupGuard(pub(crate) Option<u32>);
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {

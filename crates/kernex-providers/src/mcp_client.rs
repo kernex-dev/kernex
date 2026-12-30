@@ -62,12 +62,21 @@ pub struct McpToolResult {
 /// MCP client connected to a single server process via stdio.
 pub struct McpClient {
     child: Child,
+    group: Option<u32>,
     stdin: BufWriter<ChildStdin>,
     stdout: FramedRead<ChildStdout, LinesCodec>,
     next_id: u64,
     server_name: String,
     /// Tools discovered via `tools/list`.
     pub tools: Vec<McpToolDef>,
+}
+
+impl Drop for McpClient {
+    fn drop(&mut self) {
+        if let Some(group) = self.group.take() {
+            kernex_sandbox::kill_process_group(group);
+        }
+    }
 }
 
 // --- JSON-RPC types (private) ---
@@ -181,6 +190,8 @@ impl McpClient {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+        #[cfg(unix)]
+        cmd.process_group(0);
         let (safe_env, dropped) = kernex_core::spawn::filter_unsafe_env(&server.env);
         for k in &dropped {
             tracing::warn!(
@@ -196,6 +207,7 @@ impl McpClient {
             command: command.to_string(),
             source: e,
         })?;
+        let group = child.id();
 
         let stdin = BufWriter::new(child.stdin.take().ok_or_else(|| McpError::MissingPipe {
             server: name.to_string(),
@@ -212,6 +224,7 @@ impl McpClient {
 
         let mut client = Self {
             child,
+            group,
             stdin,
             stdout,
             next_id: 1,
@@ -256,9 +269,14 @@ impl McpClient {
         Ok(parse_tool_result(&resp))
     }
 
-    /// Gracefully shut down the MCP server.
+    /// Gracefully shut down the MCP server and its process group.
     pub async fn shutdown(mut self) {
-        // Kill the process. Tokio will close stdin/stdout on drop.
+        // Kill the whole process group while the child is still unreaped, so
+        // grandchildren (including processes wrapped by sandbox-exec) do not
+        // outlive the server.
+        if let Some(group) = self.group.take() {
+            kernex_sandbox::kill_process_group(group);
+        }
         let _ = self.child.start_kill();
 
         // Wait briefly for it to exit.
@@ -816,5 +834,55 @@ done
         let tr = parse_tool_result(&result);
         assert!(!tr.is_error);
         assert_eq!(tr.content, "");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_shutdown_and_drop_kill_process_group() {
+        let fixture = Fixture(fixture_dir("mcp-pgroup"));
+        let root = fixture.0.clone();
+        let workspace = root.join("proj");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let scope = SandboxScope::new(&workspace, &data_dir);
+        let profile = SandboxProfile::default();
+
+        for (i, use_shutdown) in [true, false].into_iter().enumerate() {
+            let marker = workspace.join(format!("grandchild-{i}"));
+            let script = workspace.join(format!("server-{i}.sh"));
+            let body = format!(
+                r#"
+( sleep 1; touch '{}' ) &
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
+    *'"method":"tools/list"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"tools":[]}}}}\n' "$id" ;;
+  esac
+done
+"#,
+                marker.display()
+            );
+            std::fs::write(&script, body).unwrap();
+
+            let client = McpClient::connect(&echo_server(&script, &["sh"]), &scope, &profile)
+                .await
+                .unwrap();
+            if use_shutdown {
+                client.shutdown().await;
+            } else {
+                drop(client);
+            }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            assert!(
+                !marker.exists(),
+                "MCP background child outlived {} (use_shutdown={use_shutdown})",
+                if use_shutdown { "shutdown" } else { "drop" }
+            );
+        }
     }
 }

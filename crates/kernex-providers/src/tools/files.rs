@@ -428,9 +428,8 @@ impl ToolExecutor {
             Err(e) => return error(format!("Refusing to run {cmd_name}: {e}")),
         };
         cmd.args(&argv);
-        cmd.kill_on_drop(true);
 
-        match tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output()).await {
+        match crate::cli_support::run_with_timeout(cmd, std::time::Duration::from_secs(30)).await {
             Ok(Ok(output)) => {
                 let stdout = without_excluded(&String::from_utf8_lossy(&output.stdout), &excluded);
                 let stdout = self.without_rule_denied("grep", stdout);
@@ -488,9 +487,8 @@ impl ToolExecutor {
             cmd.args(["-name", dir, "-prune", "-o"]);
         }
         cmd.arg("-print");
-        cmd.kill_on_drop(true);
 
-        match tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output()).await {
+        match crate::cli_support::run_with_timeout(cmd, std::time::Duration::from_secs(15)).await {
             Ok(Ok(output)) => {
                 let stdout = without_excluded(&String::from_utf8_lossy(&output.stdout), &excluded);
                 let matched = newest_first(
